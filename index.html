@@ -780,11 +780,13 @@ function showNoData() {
     chart = null;
   }
 
+  const selectedDate = document.getElementById("date-picker")?.value || "--";
+
   document.getElementById("chart-area").innerHTML =
     `<div class="no-data">
       <div>
-        📭 Chưa có dữ liệu lịch sử<br>
-        <small>ESP32 cần ghi vào Firebase: devices/${DEVICE_MAC}/logs</small>
+        📭 Không có dữ liệu ngày ${selectedDate}<br>
+        <small>Chỉ hiển thị dữ liệu có field date đúng bằng ngày đang chọn</small>
       </div>
     </div>`;
 }
@@ -829,6 +831,14 @@ async function loadLogsFromFirebase() {
 
   resetChartBuffer();
 
+  if (!selectedDate) {
+    renderChart();
+    showToast("Chưa chọn ngày", "err");
+    return;
+  }
+
+  // CHỈ lấy dữ liệu đúng ngày được chọn.
+  // Không fallback sang ngày gần nhất, để tránh chọn ngày 25 nhưng hiện dữ liệu ngày 26.
   const snapshot = await database
     .ref(LOGS_PATH)
     .orderByChild("date")
@@ -836,30 +846,28 @@ async function loadLogsFromFirebase() {
     .limitToLast(limit)
     .once("value");
 
-  let logs = snapshot.val();
-
-  if (!logs) {
-    // Nếu bản ghi cũ chưa có field date, fallback lấy theo limit gần nhất
-    const fallbackSnap = await database
-      .ref(LOGS_PATH)
-      .limitToLast(limit)
-      .once("value");
-
-    logs = fallbackSnap.val();
-  }
+  const logs = snapshot.val();
 
   if (!logs) {
     renderChart();
+    showToast(`Không có dữ liệu ngày ${selectedDate}`, "info", 2500);
     return;
   }
 
   const items = Object.entries(logs)
+    .filter(([key, item]) => item && item.date === selectedDate)
     .sort((a, b) => getSortTime(a[1]) - getSortTime(b[1]));
+
+  if (items.length === 0) {
+    renderChart();
+    showToast(`Không có dữ liệu ngày ${selectedDate}`, "info", 2500);
+    return;
+  }
 
   items.forEach(([key, item]) => pushLogToChart(key, item, false));
 
   renderChart();
-  showToast(`Đã tải ${items.length} bản ghi từ Firebase`, "ok", 2200);
+  showToast(`Đã tải ${items.length} bản ghi ngày ${selectedDate}`, "ok", 2200);
 }
 
 function listenRealtimeLogs() {
@@ -871,7 +879,10 @@ function listenRealtimeLogs() {
       const key = snapshot.key;
 
       const selectedDate = document.getElementById("date-picker").value;
-      if (item && item.date && selectedDate && item.date !== selectedDate) return;
+
+      // Realtime cũng chỉ thêm vào biểu đồ nếu đúng ngày đang chọn.
+      // Nếu bản ghi không có field date thì bỏ qua, không lấy nhầm sang ngày khác.
+      if (!item || !selectedDate || item.date !== selectedDate) return;
 
       pushLogToChart(key, item, true);
     });
