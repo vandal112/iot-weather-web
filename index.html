@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IoT Weather Dashboard - Firebase Realtime</title>
+
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<style>
+:root{
+  --primary:#4361ee;--secondary:#3f37c9;--temp:#ff6b6b;--uv:#4ecdc4;
+  --bg:linear-gradient(135deg,#667eea 0%,#764ba2 100%);
+  --card:rgba(255,255,255,.96);--shadow:0 8px 32px rgba(0,0,0,.16);
+  --success:#2ecc71;--warning:#f39c12;--danger:#e74c3c;--info:#3498db;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;font-family:Segoe UI,system-ui,sans-serif;background:var(--bg);color:#222}
+#map{position:absolute;top:0;left:0;right:0;bottom:370px;z-index:1;box-shadow:var(--shadow)}
+#menu-btn{position:absolute;top:14px;left:14px;z-index:1001;border:0;border-radius:12px;background:var(--card);padding:10px 14px;font-size:22px;cursor:pointer;box-shadow:var(--shadow)}
+#sidebar{position:fixed;top:0;left:-310px;width:310px;height:100%;background:var(--card);z-index:1000;box-shadow:4px 0 22px rgba(0,0,0,.22);transition:.25s;overflow:auto;padding:22px 0}
+#sidebar.open{left:0}
+#sidebar h3,#sidebar h4{margin:0 18px 12px;color:var(--secondary)}
+.device-item{margin:8px 12px;padding:12px;border-radius:14px;background:#f7f8fb;border-left:5px solid #aaa;cursor:pointer;transition:.2s}
+.device-item:hover,.device-item.active{transform:translateX(4px);background:linear-gradient(135deg,var(--primary),var(--secondary));color:white;border-left-color:var(--success)}
+.device-name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.device-meta{font-size:12px;opacity:.9;margin-top:3px;line-height:1.45}
+.status-box{margin:8px 18px 18px;padding:10px 12px;border-radius:14px;background:#f4f6f8;font-size:12px}.status-ok{color:var(--success)}.status-bad{color:var(--danger)}
+#panel{position:fixed;bottom:0;left:0;width:100%;height:370px;background:var(--card);z-index:10;border-radius:18px 18px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.15);display:flex;flex-direction:column}
+#info{padding:13px 18px;display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center;border-bottom:1px solid rgba(0,0,0,.08);background:linear-gradient(90deg,rgba(67,97,238,.1),rgba(78,205,196,.1))}
+.station-title{font-weight:800;color:var(--secondary);display:flex;align-items:center;gap:7px;max-width:520px}.station-title span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric{display:flex;align-items:center;gap:6px;padding:7px 12px;background:white;border-radius:99px;box-shadow:0 2px 8px rgba(0,0,0,.08);font-weight:700}.metric.temp{color:var(--temp)}.metric.uv{color:var(--uv)}
+.uv-badge{font-size:12px;color:white;padding:4px 10px;border-radius:99px}.uv-low{background:#2ecc71}.uv-moderate{background:#f39c12}.uv-high{background:#e74c3c}.uv-extreme{background:#9b59b6}
+#chart-wrap{flex:1;padding:12px 18px 18px;min-height:0}.no-data{height:100%;display:flex;align-items:center;justify-content:center;color:#777;text-align:center;line-height:1.6}
+#chart{width:100%;height:100%}
+#toast{position:fixed;right:20px;bottom:392px;z-index:2000;padding:12px 18px;border-radius:12px;background:#333;color:white;box-shadow:var(--shadow);display:none;max-width:360px}.success{background:var(--success)!important}.error{background:var(--danger)!important}.info{background:var(--info)!important}
+@media(max-width:768px){#map{bottom:470px}#panel{height:470px}#sidebar{width:100%;left:-100%}.station-title{max-width:100%}#toast{bottom:492px;left:10px;right:10px;max-width:none}}
+</style>
+</head>
+<body>
+<button id="menu-btn"><i class="fas fa-bars"></i></button>
+
+<aside id="sidebar">
+  <h3><i class="fas fa-satellite-dish"></i> Thiết bị ESP32</h3>
+  <div id="device-list"><div style="padding:14px 20px;color:#777">Đang chờ Firebase...</div></div>
+  <div style="border-top:1px solid #eee;margin-top:14px;padding-top:14px">
+    <h4><i class="fas fa-database"></i> Firebase</h4>
+    <div id="firebase-status" class="status-box status-bad">Đang kết nối...</div>
+    <div class="status-box">Nhánh đọc/ghi:<br><b>devices/&lt;MAC&gt;/data</b></div>
+  </div>
+</aside>
+
+<div id="map"></div>
+
+<section id="panel">
+  <div id="info">
+    <div class="station-title"><i class="fas fa-map-marker-alt"></i><span id="station-name">Đang chờ ESP32 gửi dữ liệu...</span></div>
+    <div class="metric temp"><i class="fas fa-thermometer-half"></i><span id="current-temp">--</span> °C</div>
+    <div class="metric"><i class="fas fa-droplet"></i><span id="current-humi">--</span> %</div>
+    <div class="metric uv"><i class="fas fa-sun"></i><span id="current-uv">--</span> UV <span id="uv-level" class="uv-badge uv-low">--</span></div>
+    <div class="metric"><i class="fas fa-clock"></i><span id="last-time">--</span></div>
+  </div>
+  <div id="chart-wrap"><canvas id="chart"></canvas></div>
+</section>
+
+<div id="toast"></div>
+
+<script>
+// ================= FIREBASE =================
+const firebaseConfig = {
+  databaseURL: "https://iot-weather-demo-6c5ae-default-rtdb.firebaseio.com"
+};
+firebase.initializeApp(firebaseConfig);
+const database = firebase.database();
+
+// ================= MAP =================
+const map = L.map("map", { zoomControl:false }).setView([21.0285,105.8542], 12);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution:"© OpenStreetMap" }).addTo(map);
+L.control.zoom({ position:"bottomright" }).addTo(map);
+
+// ================= STATE =================
+let connectedDevices = {};
+let deviceMarkers = {};
+let activeMac = null;
+let chart = null;
+let chartBuffer = { labels:[], temp:[], uv:[] };
+const locationCache = JSON.parse(localStorage.getItem("iot_location_cache_v2") || "{}");
+
+// ================= UI =================
+document.getElementById("menu-btn").onclick = () => document.getElementById("sidebar").classList.toggle("open");
+function toast(msg,type="info",ms=3000){const t=document.getElementById("toast");t.textContent=msg;t.className=type;t.style.display="block";setTimeout(()=>t.style.display="none",ms)}
+function setFirebaseStatus(ok){const el=document.getElementById("firebase-status");el.className="status-box "+(ok?"status-ok":"status-bad");el.innerHTML=ok?"● Đã kết nối Firebase":"● Mất kết nối Firebase"}
+function uvLevel(uv){if(uv<=2)return{label:"Thấp",cls:"uv-low"};if(uv<=5)return{label:"TB",cls:"uv-moderate"};if(uv<=7)return{label:"Cao",cls:"uv-high"};return{label:"Rất cao",cls:"uv-extreme"}}
+function makeLocationKey(lat,lon){return `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`}
+function saveLocationCache(){localStorage.setItem("iot_location_cache_v2", JSON.stringify(locationCache))}
+
+// ================= REVERSE GEOCODE =================
+async function getPlaceName(lat, lon) {
+  const key = makeLocationKey(lat, lon);
+  if (locationCache[key]) return locationCache[key];
+
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("lat", lat);
+    url.searchParams.set("lon", lon);
+    url.searchParams.set("zoom", "16");
+    url.searchParams.set("addressdetails", "1");
+    url.searchParams.set("accept-language", "vi");
+
+    const res = await fetch(url.toString(), { cache:"force-cache" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const a = data.address || {};
+    const parts = [a.amenity, a.road, a.suburb, a.district, a.city || a.town || a.village, a.state].filter(Boolean);
+    const name = parts.length ? parts.join(", ") : (data.display_name || `Vị trí ${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`);
+    locationCache[key] = name;
+    saveLocationCache();
+    return name;
+  } catch (e) {
+    console.warn("Geocode fail:", e);
+    return `Vị trí ${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`;
+  }
+}
+
+async function writeLocationNameBack(mac, lat, lon, oldName) {
+  if (!lat || !lon || Number(lat) === 0 || Number(lon) === 0) return oldName || "Chưa có GPS";
+  const placeName = oldName || await getPlaceName(Number(lat), Number(lon));
+  await database.ref(`devices/${mac}/data`).update({
+    location_name: placeName,
+    location_updated_at: new Date().toISOString()
+  });
+  return placeName;
+}
+
+// ================= CHART =================
+function initChart(){
+  const ctx = document.getElementById("chart");
+  chart = new Chart(ctx, {
+    type:"line",
+    data:{labels:chartBuffer.labels,datasets:[
+      {label:"Nhiệt độ",data:chartBuffer.temp,borderColor:"#ff6b6b",backgroundColor:"rgba(255,107,107,.12)",borderWidth:3,tension:.35,fill:true,pointRadius:2},
+      {label:"UV",data:chartBuffer.uv,borderColor:"#4ecdc4",backgroundColor:"rgba(78,205,196,.12)",borderWidth:3,tension:.35,fill:true,pointRadius:2,yAxisID:"y1"}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:true}},scales:{
+      y:{position:"left",title:{display:true,text:"°C"}},
+      y1:{position:"right",min:0,max:12,grid:{drawOnChartArea:false},title:{display:true,text:"UV"}}
+    }}
+  });
+}
+function addChartPoint(data){
+  const label = data.time || new Date().toLocaleTimeString("vi-VN", {hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  chartBuffer.labels.push(label);
+  chartBuffer.temp.push(Number(data.temp || 0));
+  chartBuffer.uv.push(Number(data.uv || 0));
+  while(chartBuffer.labels.length > 60){chartBuffer.labels.shift();chartBuffer.temp.shift();chartBuffer.uv.shift();}
+  if(chart){chart.data.labels=chartBuffer.labels;chart.data.datasets[0].data=chartBuffer.temp;chart.data.datasets[1].data=chartBuffer.uv;chart.update("none");}
+}
+
+// ================= FIREBASE REALTIME =================
+function connectFirebase(){
+  database.ref(".info/connected").on("value", snap => setFirebaseStatus(!!snap.val()));
+
+  database.ref("devices").on("value", async snap => {
+    const devices = snap.val();
+    if(!devices){renderDeviceList();return;}
+
+    for(const mac of Object.keys(devices)){
+      const data = devices[mac]?.data;
+      if(data) await handleDeviceData(mac, data);
+    }
+    renderDeviceList();
+  }, err => {console.error(err);setFirebaseStatus(false);toast("Lỗi Firebase: "+err.message,"error")});
+}
+
+async function handleDeviceData(mac, data){
+  const lat = Number(data.lat || 0);
+  const lon = Number(data.lon || 0);
+  let placeName = data.location_name || "Chưa có GPS";
+
+  if(lat !== 0 && lon !== 0){
+    placeName = await writeLocationNameBack(mac, lat, lon, data.location_name);
+  }
+
+  connectedDevices[mac] = {...data, location_name:placeName, lastSeen:Date.now(), online:true};
+
+  if(activeMac === null) activeMac = mac;
+  if(activeMac === mac){
+    updateMainUI(mac, connectedDevices[mac]);
+    addChartPoint(connectedDevices[mac]);
+  }
+
+  if(lat !== 0 && lon !== 0){
+    if(!deviceMarkers[mac]){
+      deviceMarkers[mac] = L.marker([lat,lon], {icon:L.divIcon({className:"device-marker",html:'<div style="background:#2ecc71;width:24px;height:24px;border-radius:50%;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.35)"></div>',iconSize:[24,24],iconAnchor:[12,12]})}).addTo(map);
+    } else {
+      deviceMarkers[mac].setLatLng([lat,lon]);
+    }
+    deviceMarkers[mac].bindPopup(`<b>${data.name || mac}</b><br>📍 ${placeName}<br>🌡️ ${data.temp ?? "--"} °C<br>☀️ UV ${data.uv ?? "--"}`);
+    if(activeMac === mac) map.setView([lat,lon], 15);
+  }
+}
+
+function updateMainUI(mac, data){
+  document.getElementById("station-name").textContent = data.location_name || data.name || mac;
+  document.getElementById("current-temp").textContent = data.temp !== undefined ? Number(data.temp).toFixed(1) : "--";
+  document.getElementById("current-humi").textContent = data.humi !== undefined ? Number(data.humi).toFixed(0) : "--";
+  document.getElementById("current-uv").textContent = data.uv !== undefined ? Number(data.uv).toFixed(1) : "--";
+  const u = uvLevel(Number(data.uv || 0));
+  const badge = document.getElementById("uv-level");
+  badge.textContent = u.label;
+  badge.className = `uv-badge ${u.cls}`;
+  document.getElementById("last-time").textContent = data.datetime || data.time || "--";
+}
+
+function renderDeviceList(){
+  const box = document.getElementById("device-list");
+  const entries = Object.entries(connectedDevices);
+  if(entries.length === 0){box.innerHTML='<div style="padding:14px 20px;color:#777">📡 Chưa có dữ liệu ESP32</div>';return;}
+  box.innerHTML = entries.map(([mac,d])=>`
+    <div class="device-item ${mac===activeMac?'active':''}" onclick="selectDevice('${mac}')">
+      <div class="device-name"><i class="fas fa-microchip"></i> ${d.name || mac}</div>
+      <div class="device-meta">📍 ${d.location_name || 'Chưa có GPS'}<br>🌡️ ${d.temp ?? '--'}°C &nbsp; 💧 ${d.humi ?? '--'}% &nbsp; ☀️ UV ${d.uv ?? '--'}<br>🕒 ${d.datetime || d.time || '--'}</div>
+    </div>`).join("");
+}
+window.selectDevice = function(mac){
+  activeMac = mac;
+  chartBuffer = {labels:[], temp:[], uv:[]};
+  if(chart){chart.destroy();chart=null;} initChart();
+  const d = connectedDevices[mac];
+  updateMainUI(mac,d); addChartPoint(d); renderDeviceList();
+  if(d.lat && d.lon && Number(d.lat)!==0 && Number(d.lon)!==0){map.setView([Number(d.lat), Number(d.lon)], 15); deviceMarkers[mac]?.openPopup();}
+  document.getElementById("sidebar").classList.remove("open");
+}
+
+setInterval(()=>{
+  const now = Date.now();
+  for(const [mac,d] of Object.entries(connectedDevices)) d.online = now - d.lastSeen < 120000;
+  renderDeviceList();
+}, 60000);
+
+initChart();
+connectFirebase();
+toast("Dashboard đã sẵn sàng. Đang chờ ESP32 gửi dữ liệu thật.", "info", 3500);
+</script>
+</body>
+</html>
