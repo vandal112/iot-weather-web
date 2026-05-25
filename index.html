@@ -1,46 +1,944 @@
-// Full HTML implementation with error handling
 <!DOCTYPE html>
-<html>
+<html lang="vi">
 <head>
-    <script src="https://js.puter.com/v2/"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IoT Weather Dashboard</title>
+
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<style>
+:root {
+  --primary: #4361ee;
+  --secondary: #3f37c9;
+  --success: #2ecc71;
+  --warning: #f39c12;
+  --danger: #e74c3c;
+  --info: #3498db;
+  --temp: #ff6b6b;
+  --humi: #3498db;
+  --uv: #f39c12;
+  --card: rgba(255,255,255,0.95);
+  --shadow: 0 8px 32px rgba(0,0,0,0.16);
+  --radius: 16px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  font-family: "Segoe UI", system-ui, Arial, sans-serif;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #222;
+}
+
+#map {
+  position: absolute;
+  inset: 0 0 390px 0;
+  z-index: 1;
+}
+
+#menu-btn {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 1001;
+  border: 0;
+  background: var(--card);
+  color: var(--secondary);
+  padding: 10px 13px;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  font-size: 20px;
+}
+
+#sidebar {
+  position: fixed;
+  top: 0;
+  left: -330px;
+  width: 330px;
+  height: 100%;
+  z-index: 1000;
+  background: var(--card);
+  box-shadow: 4px 0 20px rgba(0,0,0,0.25);
+  transition: left .25s ease;
+  padding: 22px 16px;
+  overflow-y: auto;
+}
+
+#sidebar.open {
+  left: 0;
+}
+
+.sidebar-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--secondary);
+  margin-bottom: 16px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.status-box {
+  background: #f8f9fa;
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-left: 4px solid #bdc3c7;
+}
+
+.status-box.ok {
+  border-left-color: var(--success);
+}
+
+.status-box.warn {
+  border-left-color: var(--warning);
+}
+
+.status-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  margin: 6px 0;
+}
+
+.status-row b {
+  color: var(--secondary);
+}
+
+.device-card {
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  color: white;
+  border-radius: 14px;
+  padding: 12px;
+  margin-top: 10px;
+  box-shadow: 0 5px 15px rgba(67,97,238,.25);
+}
+
+.device-card .small {
+  opacity: .85;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+#panel {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 390px;
+  z-index: 10;
+  background: var(--card);
+  box-shadow: 0 -5px 24px rgba(0,0,0,0.16);
+  border-radius: var(--radius) var(--radius) 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#top-info {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  background: linear-gradient(90deg, rgba(67,97,238,0.10), rgba(78,205,196,0.10));
+  border-bottom: 1px solid rgba(0,0,0,.08);
+}
+
+.location {
+  flex: 1 1 280px;
+  min-width: 240px;
+  font-weight: 700;
+  color: var(--secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 20px;
+  background: white;
+  box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.metric.temp { color: var(--temp); }
+.metric.humi { color: var(--humi); }
+.metric.uv { color: var(--uv); }
+
+.uv-badge {
+  color: white;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  margin-left: 4px;
+}
+
+.uv-low { background: #2ecc71; }
+.uv-medium { background: #f39c12; }
+.uv-high { background: #e67e22; }
+.uv-danger { background: #e74c3c; }
+.uv-extreme { background: #9b59b6; }
+
+#controls {
+  padding: 10px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: #fafafa;
+  border-bottom: 1px solid rgba(0,0,0,.08);
+  font-size: 13px;
+}
+
+#controls input, #controls select {
+  padding: 7px 10px;
+  border: 1px solid #ddd;
+  border-radius: 9px;
+  background: white;
+}
+
+.btn {
+  border: 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  color: white;
+  background: var(--primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.btn:hover {
+  background: var(--secondary);
+}
+
+.btn.green {
+  background: var(--success);
+}
+
+.btn.orange {
+  background: var(--warning);
+}
+
+#chart-area {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 18px 18px;
+  position: relative;
+}
+
+#chart-area canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.no-data {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #777;
+  text-align: center;
+  line-height: 1.5;
+}
+
+#toast {
+  display: none;
+  position: fixed;
+  right: 18px;
+  bottom: 410px;
+  z-index: 3000;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #222;
+  color: white;
+  box-shadow: var(--shadow);
+  max-width: 320px;
+  font-size: 14px;
+}
+
+#toast.ok { background: var(--success); }
+#toast.err { background: var(--danger); }
+#toast.info { background: var(--info); }
+
+.leaflet-popup-content {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+@media (max-width: 768px) {
+  #map {
+    inset: 0 0 500px 0;
+  }
+
+  #panel {
+    height: 500px;
+  }
+
+  #top-info {
+    align-items: flex-start;
+  }
+
+  .metric {
+    flex: 1 1 130px;
+    justify-content: center;
+  }
+
+  #toast {
+    left: 12px;
+    right: 12px;
+    bottom: 515px;
+    max-width: none;
+  }
+
+  #sidebar {
+    width: 100%;
+    left: -100%;
+  }
+}
+</style>
 </head>
+
 <body>
-    <div id="output"></div>
-    <script>
-        async function unlimitedClaude() {
-            try {
-                // Basic usage - single response
-                const response = await puter.ai.chat("Explain machine learning", {
-                    model: 'claude-3.5-sonnet'
-                });
-                document.getElementById('output').innerText = response;
+<button id="menu-btn" title="Mở thông tin"><i class="fas fa-bars"></i></button>
 
-                // Streaming for real-time output
-                await puter.ai.chat("Write a Python function", {
-                    model: 'claude-3.5-sonnet',
-                    stream: true
-                }).then(stream =&gt; {
-                    stream.on('data', chunk =&gt; {
-                        document.getElementById('output').innerText += chunk;
-                    });
-                });
+<aside id="sidebar">
+  <div class="sidebar-title">
+    <i class="fas fa-satellite-dish"></i>
+    IoT Weather
+  </div>
 
-                // Advanced: Using Claude Opus for complex tasks
-                const complexResponse = await puter.ai.chat(
-                    "Analyze this code and suggest optimizations: " + codeString, {
-                    model: 'claude-3-opus',
-                    temperature: 0.7,
-                    max_tokens: 4000
-                });
+  <div id="firebase-box" class="status-box warn">
+    <div class="status-row"><b>Firebase</b><span id="fb-status">Đang kết nối...</span></div>
+    <div class="status-row"><b>Database</b><span>iot-weather-demo</span></div>
+  </div>
 
-            } catch (error) {
-                console.error('Puter.js error:', error);
-                // Fallback handling
-            }
+  <div id="device-box" class="status-box warn">
+    <div class="status-row"><b>Thiết bị</b><span id="device-status">Chưa có dữ liệu</span></div>
+    <div class="status-row"><b>MAC</b><span id="device-mac">ESP32_PPP_001</span></div>
+    <div class="status-row"><b>Lần cuối</b><span id="last-seen">--</span></div>
+  </div>
+
+  <div class="status-box">
+    <div style="font-weight:700;color:var(--secondary);margin-bottom:8px;">Lưu dữ liệu</div>
+    <div style="font-size:13px;line-height:1.5;color:#555;">
+      Web này đọc lịch sử từ Firebase nhánh:
+      <br><b>devices/ESP32_PPP_001/logs</b>
+      <br><br>
+      Reload trang hoặc mở bằng máy khác vẫn còn dữ liệu nếu ESP32 đã ghi logs.
+    </div>
+  </div>
+
+  <div id="device-card" class="device-card">
+    <div style="font-weight:700;">ESP32_PPP_001</div>
+    <div class="small" id="device-summary">Đang chờ dữ liệu...</div>
+  </div>
+</aside>
+
+<div id="map"></div>
+
+<section id="panel">
+  <div id="top-info">
+    <div class="location">
+      <i class="fas fa-map-marker-alt"></i>
+      <span id="location-name">Đang chờ vị trí từ ESP32...</span>
+    </div>
+
+    <div class="metric temp">
+      <i class="fas fa-thermometer-half"></i>
+      <span id="current-temp">--</span> °C
+    </div>
+
+    <div class="metric humi">
+      <i class="fas fa-droplet"></i>
+      <span id="current-humi">--</span> %
+    </div>
+
+    <div class="metric uv">
+      <i class="fas fa-sun"></i>
+      UV <span id="current-uv">--</span>
+      <span id="uv-level" class="uv-badge uv-low">--</span>
+    </div>
+  </div>
+
+  <div id="controls">
+    <label><i class="fas fa-calendar"></i> Ngày:</label>
+    <input type="date" id="date-picker">
+
+    <label>Hiển thị:</label>
+    <select id="limit-select">
+      <option value="50">50 điểm gần nhất</option>
+      <option value="100" selected>100 điểm gần nhất</option>
+      <option value="300">300 điểm gần nhất</option>
+      <option value="1000">1000 điểm gần nhất</option>
+    </select>
+
+    <button class="btn" id="btn-reload"><i class="fas fa-rotate"></i> Tải lại logs</button>
+    <button class="btn green" id="btn-focus"><i class="fas fa-location-crosshairs"></i> Về vị trí ESP32</button>
+    <button class="btn orange" id="btn-clear-chart"><i class="fas fa-broom"></i> Xóa biểu đồ tạm</button>
+
+    <span id="log-count" style="margin-left:auto;color:#666;">Logs: 0</span>
+  </div>
+
+  <div id="chart-area">
+    <canvas id="chart"></canvas>
+  </div>
+</section>
+
+<div id="toast"></div>
+
+<script>
+/* ================= FIREBASE CONFIG ================= */
+const firebaseConfig = {
+  databaseURL: "https://iot-weather-demo-6c5ae-default-rtdb.firebaseio.com"
+};
+
+firebase.initializeApp(firebaseConfig);
+const database = firebase.database();
+
+/* ================= DEVICE CONFIG ================= */
+const DEVICE_MAC = "ESP32_PPP_001";
+const DATA_PATH = `devices/${DEVICE_MAC}/data`;
+const LOGS_PATH = `devices/${DEVICE_MAC}/logs`;
+
+/* ================= STATE ================= */
+let map;
+let deviceMarker = null;
+let chart = null;
+let latestData = null;
+let locationCache = JSON.parse(localStorage.getItem("iot_location_cache_v2") || "{}");
+
+let chartDataBuffer = {
+  labels: [],
+  temp: [],
+  humi: [],
+  uv: []
+};
+
+let loadedLogKeys = new Set();
+
+/* ================= INIT MAP ================= */
+function initMap() {
+  map = L.map("map", { zoomControl: false }).setView([21.0278, 105.8342], 11);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "© OpenStreetMap"
+  }).addTo(map);
+  L.control.zoom({ position: "bottomright" }).addTo(map);
+}
+
+/* ================= UI HELPERS ================= */
+function showToast(message, type = "info", duration = 3200) {
+  const toast = document.getElementById("toast");
+  toast.textContent = message;
+  toast.className = type;
+  toast.style.display = "block";
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => {
+    toast.style.display = "none";
+  }, duration);
+}
+
+function setFirebaseStatus(ok) {
+  const box = document.getElementById("firebase-box");
+  const text = document.getElementById("fb-status");
+  if (ok) {
+    box.className = "status-box ok";
+    text.textContent = "Đã kết nối";
+  } else {
+    box.className = "status-box warn";
+    text.textContent = "Mất kết nối";
+  }
+}
+
+function formatDate(date = new Date()) {
+  return date.toISOString().split("T")[0];
+}
+
+function todayVN() {
+  const now = new Date();
+  const vn = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
+  return formatDate(vn);
+}
+
+function getTimeLabel(item) {
+  if (item.time) return String(item.time).substring(0, 5);
+
+  if (item.ts_ms) {
+    return new Date(Number(item.ts_ms)).toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  if (item.ts) {
+    const ts = Number(item.ts);
+    const ms = ts > 100000000000 ? ts : ts * 1000;
+    return new Date(ms).toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  return new Date().toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function getSortTime(item) {
+  if (item.ts_ms) return Number(item.ts_ms);
+  if (item.ts) {
+    const ts = Number(item.ts);
+    return ts > 100000000000 ? ts : ts * 1000;
+  }
+  if (item.datetime) {
+    const t = Date.parse(item.datetime);
+    return isNaN(t) ? 0 : t;
+  }
+  return 0;
+}
+
+function getUVInfo(uv) {
+  uv = Number(uv || 0);
+  if (uv <= 2) return { label: "Thấp", cls: "uv-low" };
+  if (uv <= 5) return { label: "TB", cls: "uv-medium" };
+  if (uv <= 7) return { label: "Cao", cls: "uv-high" };
+  if (uv <= 10) return { label: "Nguy hiểm", cls: "uv-danger" };
+  return { label: "Cực cao", cls: "uv-extreme" };
+}
+
+function normalizeNumber(value, fallback = null) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/* ================= REVERSE GEOCODING ================= */
+function locationKey(lat, lon) {
+  return `${Number(lat).toFixed(5)},${Number(lon).toFixed(5)}`;
+}
+
+function saveLocationCache() {
+  localStorage.setItem("iot_location_cache_v2", JSON.stringify(locationCache));
+}
+
+async function getPlaceName(lat, lon) {
+  lat = Number(lat);
+  lon = Number(lon);
+
+  if (!lat || !lon || isNaN(lat) || isNaN(lon)) {
+    return "Thiết bị chưa có GPS";
+  }
+
+  const key = locationKey(lat, lon);
+  if (locationCache[key]) return locationCache[key];
+
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("lat", lat);
+    url.searchParams.set("lon", lon);
+    url.searchParams.set("zoom", 16);
+    url.searchParams.set("addressdetails", 1);
+    url.searchParams.set("accept-language", "vi");
+
+    const res = await fetch(url.toString(), { cache: "force-cache" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+
+    const data = await res.json();
+    const addr = data.address || {};
+
+    const parts = [
+      addr.amenity,
+      addr.road,
+      addr.suburb,
+      addr.city_district || addr.district,
+      addr.city || addr.town || addr.village,
+      addr.state
+    ].filter(Boolean);
+
+    let name = parts.join(", ");
+    if (!name) name = data.display_name || `Vị trí ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+
+    locationCache[key] = name;
+    saveLocationCache();
+    return name;
+  } catch (err) {
+    console.warn("Reverse geocode error:", err);
+    return `Vị trí ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  }
+}
+
+async function writeLocationNameBack(lat, lon, oldName) {
+  if (!lat || !lon || lat === 0 || lon === 0) return;
+
+  const name = await getPlaceName(lat, lon);
+
+  if (!name || name === oldName) return;
+
+  await database.ref(`${DATA_PATH}/location_name`).set(name);
+  await database.ref(`${DATA_PATH}/location_updated_at`).set(new Date().toISOString());
+
+  console.log("Location name written back:", name);
+}
+
+/* ================= MAP ================= */
+function updateDeviceMarker(data) {
+  const lat = normalizeNumber(data.lat, 0);
+  const lon = normalizeNumber(data.lon, 0);
+
+  if (!lat || !lon) return;
+
+  const temp = normalizeNumber(data.temp, null);
+  const humi = normalizeNumber(data.humi, null);
+  const uv = normalizeNumber(data.uv, null);
+  const loc = data.location_name || "Đang đổi tọa độ thành địa chỉ...";
+
+  const popup = `
+    <b>📡 ${data.name || DEVICE_MAC}</b><br>
+    📍 ${loc}<br>
+    🌡️ ${temp !== null ? temp.toFixed(1) : "--"} °C<br>
+    💧 ${humi !== null ? humi.toFixed(0) : "--"} %<br>
+    ☀️ UV ${uv !== null ? uv.toFixed(1) : "--"}<br>
+    ⏱️ ${data.datetime || data.time || "--"}
+  `;
+
+  if (!deviceMarker) {
+    deviceMarker = L.marker([lat, lon], {
+      icon: L.divIcon({
+        className: "device-marker",
+        html: `<div style="
+          width:26px;height:26px;border-radius:50%;
+          background:#2ecc71;border:4px solid white;
+          box-shadow:0 3px 12px rgba(0,0,0,.35);
+        "></div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13]
+      })
+    }).addTo(map);
+  } else {
+    deviceMarker.setLatLng([lat, lon]);
+  }
+
+  deviceMarker.bindPopup(popup);
+}
+
+/* ================= CURRENT DATA ================= */
+async function handleCurrentData(data) {
+  if (!data) return;
+
+  latestData = data;
+
+  const temp = normalizeNumber(data.temp, null);
+  const humi = normalizeNumber(data.humi, null);
+  const uv = normalizeNumber(data.uv, null);
+  const lat = normalizeNumber(data.lat, 0);
+  const lon = normalizeNumber(data.lon, 0);
+
+  document.getElementById("current-temp").textContent = temp !== null ? temp.toFixed(1) : "--";
+  document.getElementById("current-humi").textContent = humi !== null ? humi.toFixed(0) : "--";
+  document.getElementById("current-uv").textContent = uv !== null ? uv.toFixed(1) : "--";
+
+  const uvInfo = getUVInfo(uv);
+  const badge = document.getElementById("uv-level");
+  badge.textContent = uvInfo.label;
+  badge.className = `uv-badge ${uvInfo.cls}`;
+
+  document.getElementById("device-status").textContent = "Online";
+  document.getElementById("device-box").className = "status-box ok";
+  document.getElementById("last-seen").textContent = data.datetime || data.time || new Date().toLocaleTimeString("vi-VN");
+
+  document.getElementById("device-summary").textContent =
+    `🌡️ ${temp !== null ? temp.toFixed(1) : "--"}°C | 💧 ${humi !== null ? humi.toFixed(0) : "--"}% | ☀️ UV ${uv !== null ? uv.toFixed(1) : "--"}`;
+
+  if (lat && lon) {
+    let place = data.location_name || await getPlaceName(lat, lon);
+    document.getElementById("location-name").textContent = place;
+    updateDeviceMarker({ ...data, location_name: place });
+
+    if (!data.location_name || data.location_name !== place) {
+      writeLocationNameBack(lat, lon, data.location_name);
+    }
+  } else {
+    document.getElementById("location-name").textContent = data.location_name || "Thiết bị chưa có GPS";
+  }
+}
+
+/* ================= CHART ================= */
+function ensureChart() {
+  const chartArea = document.getElementById("chart-area");
+
+  if (!document.getElementById("chart")) {
+    chartArea.innerHTML = `<canvas id="chart"></canvas>`;
+  }
+
+  if (chart) return chart;
+
+  const ctx = document.getElementById("chart");
+
+  chart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: chartDataBuffer.labels,
+      datasets: [
+        {
+          label: "Nhiệt độ °C",
+          data: chartDataBuffer.temp,
+          borderColor: "#ff6b6b",
+          backgroundColor: "rgba(255,107,107,.12)",
+          fill: true,
+          tension: .35,
+          borderWidth: 3,
+          pointRadius: 0,
+          yAxisID: "y"
+        },
+        {
+          label: "Độ ẩm %",
+          data: chartDataBuffer.humi,
+          borderColor: "#3498db",
+          backgroundColor: "rgba(52,152,219,.08)",
+          fill: false,
+          tension: .35,
+          borderWidth: 2,
+          pointRadius: 0,
+          yAxisID: "y"
+        },
+        {
+          label: "UV Index",
+          data: chartDataBuffer.uv,
+          borderColor: "#f39c12",
+          backgroundColor: "rgba(243,156,18,.10)",
+          fill: false,
+          tension: .35,
+          borderWidth: 3,
+          pointRadius: 0,
+          yAxisID: "y1"
         }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: true, labels: { usePointStyle: true } },
+        tooltip: {
+          backgroundColor: "rgba(255,255,255,.96)",
+          titleColor: "#222",
+          bodyColor: "#444",
+          borderColor: "rgba(0,0,0,.1)",
+          borderWidth: 1
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: "rgba(0,0,0,.06)" },
+          ticks: { maxTicksLimit: 12, maxRotation: 0 }
+        },
+        y: {
+          position: "left",
+          grid: { color: "rgba(0,0,0,.07)" },
+          ticks: { color: "#555" }
+        },
+        y1: {
+          position: "right",
+          min: 0,
+          max: 12,
+          grid: { drawOnChartArea: false },
+          ticks: { color: "#f39c12" }
+        }
+      }
+    }
+  });
 
-        // Initialize on page load
-        unlimitedClaude();
-    </script>
+  return chart;
+}
+
+function showNoData() {
+  if (chart) {
+    chart.destroy();
+    chart = null;
+  }
+
+  document.getElementById("chart-area").innerHTML =
+    `<div class="no-data">
+      <div>
+        📭 Chưa có dữ liệu lịch sử<br>
+        <small>ESP32 cần ghi vào Firebase: devices/${DEVICE_MAC}/logs</small>
+      </div>
+    </div>`;
+}
+
+function renderChart() {
+  document.getElementById("log-count").textContent = `Logs: ${chartDataBuffer.labels.length}`;
+
+  if (chartDataBuffer.labels.length === 0) {
+    showNoData();
+    return;
+  }
+
+  const c = ensureChart();
+  c.data.labels = chartDataBuffer.labels;
+  c.data.datasets[0].data = chartDataBuffer.temp;
+  c.data.datasets[1].data = chartDataBuffer.humi;
+  c.data.datasets[2].data = chartDataBuffer.uv;
+  c.update("none");
+}
+
+function resetChartBuffer() {
+  chartDataBuffer = { labels: [], temp: [], humi: [], uv: [] };
+  loadedLogKeys = new Set();
+}
+
+function pushLogToChart(key, item, rerender = true) {
+  if (!item || loadedLogKeys.has(key)) return;
+
+  loadedLogKeys.add(key);
+
+  chartDataBuffer.labels.push(getTimeLabel(item));
+  chartDataBuffer.temp.push(normalizeNumber(item.temp, 0));
+  chartDataBuffer.humi.push(normalizeNumber(item.humi, 0));
+  chartDataBuffer.uv.push(normalizeNumber(item.uv, 0));
+
+  if (rerender) renderChart();
+}
+
+async function loadLogsFromFirebase() {
+  const limit = Number(document.getElementById("limit-select").value || 100);
+  const selectedDate = document.getElementById("date-picker").value;
+
+  resetChartBuffer();
+
+  const snapshot = await database
+    .ref(LOGS_PATH)
+    .orderByChild("date")
+    .equalTo(selectedDate)
+    .limitToLast(limit)
+    .once("value");
+
+  let logs = snapshot.val();
+
+  if (!logs) {
+    // Nếu bản ghi cũ chưa có field date, fallback lấy theo limit gần nhất
+    const fallbackSnap = await database
+      .ref(LOGS_PATH)
+      .limitToLast(limit)
+      .once("value");
+
+    logs = fallbackSnap.val();
+  }
+
+  if (!logs) {
+    renderChart();
+    return;
+  }
+
+  const items = Object.entries(logs)
+    .sort((a, b) => getSortTime(a[1]) - getSortTime(b[1]));
+
+  items.forEach(([key, item]) => pushLogToChart(key, item, false));
+
+  renderChart();
+  showToast(`Đã tải ${items.length} bản ghi từ Firebase`, "ok", 2200);
+}
+
+function listenRealtimeLogs() {
+  database
+    .ref(LOGS_PATH)
+    .limitToLast(1)
+    .on("child_added", (snapshot) => {
+      const item = snapshot.val();
+      const key = snapshot.key;
+
+      const selectedDate = document.getElementById("date-picker").value;
+      if (item && item.date && selectedDate && item.date !== selectedDate) return;
+
+      pushLogToChart(key, item, true);
+    });
+}
+
+/* ================= FIREBASE ================= */
+function connectFirebase() {
+  database.ref(".info/connected").on("value", (snapshot) => {
+    setFirebaseStatus(!!snapshot.val());
+  });
+
+  database.ref(DATA_PATH).on("value", async (snapshot) => {
+    const data = snapshot.val();
+    if (!data) return;
+    await handleCurrentData(data);
+  }, (err) => {
+    console.error(err);
+    setFirebaseStatus(false);
+    showToast("Lỗi đọc data Firebase: " + err.message, "err");
+  });
+
+  loadLogsFromFirebase();
+  listenRealtimeLogs();
+
+  showToast("Đã kết nối Firebase", "ok");
+}
+
+/* ================= BUTTONS ================= */
+document.getElementById("menu-btn").onclick = () => {
+  document.getElementById("sidebar").classList.toggle("open");
+};
+
+document.getElementById("btn-reload").onclick = () => {
+  loadLogsFromFirebase();
+};
+
+document.getElementById("limit-select").onchange = () => {
+  loadLogsFromFirebase();
+};
+
+document.getElementById("date-picker").onchange = () => {
+  loadLogsFromFirebase();
+};
+
+document.getElementById("btn-clear-chart").onclick = () => {
+  resetChartBuffer();
+  renderChart();
+  showToast("Đã xóa biểu đồ tạm trên trang. Firebase không bị xóa.", "info");
+};
+
+document.getElementById("btn-focus").onclick = () => {
+  if (latestData && latestData.lat && latestData.lon) {
+    map.setView([Number(latestData.lat), Number(latestData.lon)], 16);
+    if (deviceMarker) deviceMarker.openPopup();
+  } else {
+    showToast("Chưa có tọa độ GPS để định vị", "err");
+  }
+};
+
+/* ================= START ================= */
+function init() {
+  document.getElementById("date-picker").value = todayVN();
+  initMap();
+  connectFirebase();
+}
+
+init();
+</script>
 </body>
 </html>
