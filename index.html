@@ -438,6 +438,9 @@ let chartDataBuffer = {
 
 let loadedLogKeys = new Set();
 
+// Chống trùng điểm realtime lấy từ /data
+let lastDataRealtimeKey = "";
+
 /* ================= INIT MAP ================= */
 function initMap() {
   map = L.map("map", { zoomControl: false }).setView([21.0278, 105.8342], 11);
@@ -542,23 +545,80 @@ function saveLocationCache() {
   localStorage.setItem("iot_location_cache_v2", JSON.stringify(locationCache));
 }
 
-async function getPlaceName(lat, lon) {
+function buildFullAddress(addr, data, lat, lon) {
+  // Ưu tiên tự ghép để có cả số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố.
+  const houseAndRoad = [addr.house_number, addr.road].filter(Boolean).join(" ");
+
+  const parts = [
+    addr.amenity || addr.building || addr.shop || addr.tourism,
+    houseAndRoad,
+    addr.neighbourhood || addr.quarter,
+    addr.suburb || addr.village || addr.town,
+    addr.city_district || addr.district || addr.county,
+    addr.city || addr.state,
+    addr.country
+  ].filter(Boolean);
+
+  let full = [...new Set(parts)].join(", ");
+
+  // Nếu dữ liệu tự ghép thiếu, dùng display_name đầy đủ của Nominatim.
+  if (!full || full.length < 12) {
+    full = data.display_name || `Vị trí ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  }
+
+  return full;
+}
+
+function buildShortAddress(addr, fullName) {
+  // Chuỗi ngắn cho ESP/TFT: chỉ số nhà + tên đường + tên thành phố/tỉnh.
+  const houseAndRoad = [addr.house_number, addr.road].filter(Boolean).join(" ");
+  const city = addr.city || addr.town || addr.village || addr.state || addr.county || "";
+
+  let shortName = [houseAndRoad, city].filter(Boolean).join(", ");
+
+  // Nếu không có số nhà/đường thì lấy phần đầu + thành phố từ địa chỉ đầy đủ.
+  if (!shortName) {
+    const parts = String(fullName || "").split(",").map(x => x.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      shortName = [parts[0], city || parts[parts.length - 2]].filter(Boolean).join(", ");
+    } else {
+      shortName = fullName || "";
+    }
+  }
+
+  return shortName;
+}
+
+async function getPlaceInfo(lat, lon) {
   lat = Number(lat);
   lon = Number(lon);
 
   if (!lat || !lon || isNaN(lat) || isNaN(lon)) {
-    return "Thiết bị chưa có GPS";
+    return {
+      full: "Thiết bị chưa có GPS",
+      short: "NO GPS"
+    };
   }
 
   const key = locationKey(lat, lon);
-  if (locationCache[key]) return locationCache[key];
+  if (locationCache[key] && typeof locationCache[key] === "object") {
+    return locationCache[key];
+  }
+
+  // Tương thích cache cũ chỉ là string
+  if (locationCache[key] && typeof locationCache[key] === "string") {
+    return {
+      full: locationCache[key],
+      short: locationCache[key]
+    };
+  }
 
   try {
     const url = new URL("https://nominatim.openstreetmap.org/reverse");
     url.searchParams.set("format", "jsonv2");
     url.searchParams.set("lat", lat);
     url.searchParams.set("lon", lon);
-    url.searchParams.set("zoom", 16);
+    url.searchParams.set("zoom", 18); // zoom 18 để ưu tiên số nhà / đường
     url.searchParams.set("addressdetails", 1);
     url.searchParams.set("accept-language", "vi");
 
@@ -568,38 +628,54 @@ async function getPlaceName(lat, lon) {
     const data = await res.json();
     const addr = data.address || {};
 
-    const parts = [
-      addr.amenity,
-      addr.road,
-      addr.suburb,
-      addr.city_district || addr.district,
-      addr.city || addr.town || addr.village,
-      addr.state
-    ].filter(Boolean);
+    const fullName = buildFullAddress(addr, data, lat, lon);
+    const shortName = buildShortAddress(addr, fullName);
 
-    let name = parts.join(", ");
-    if (!name) name = data.display_name || `Vị trí ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    const info = {
+      full: fullName,
+      short: shortName
+    };
 
-    locationCache[key] = name;
+    locationCache[key] = info;
     saveLocationCache();
-    return name;
+
+    return info;
   } catch (err) {
     console.warn("Reverse geocode error:", err);
-    return `Vị trí ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    return {
+      full: `Vị trí ${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+      short: `Vi tri ${lat.toFixed(5)}, ${lon.toFixed(5)}`
+    };
   }
+}
+
+// Giữ tên hàm cũ cho các đoạn code khác nếu còn dùng.
+async function getPlaceName(lat, lon) {
+  const info = await getPlaceInfo(lat, lon);
+  return info.full;
 }
 
 async function writeLocationNameBack(lat, lon, oldName) {
   if (!lat || !lon || lat === 0 || lon === 0) return;
 
-  const name = await getPlaceName(lat, lon);
+  const info = await getPlaceInfo(lat, lon);
+  const fullName = info.full;
+  const shortName = info.short;
+  const key = locationKey(lat, lon);
 
-  if (!name || name === oldName) return;
+  if (!fullName) return;
 
-  await database.ref(`${DATA_PATH}/location_name`).set(name);
+  // location_name: địa chỉ đầy đủ cho web/Firebase
+  // location_short: địa chỉ ngắn cho ESP/TFT
+  // location_key: tọa độ đã đổi địa chỉ, để lat/lon đổi thì cập nhật lại
+  await database.ref(`${DATA_PATH}/location_name`).set(fullName);
+  await database.ref(`${DATA_PATH}/location_short`).set(shortName);
+  await database.ref(`${DATA_PATH}/location_key`).set(key);
   await database.ref(`${DATA_PATH}/location_updated_at`).set(new Date().toISOString());
 
-  console.log("Location name written back:", name);
+  console.log("Location full written back:", fullName);
+  console.log("Location short written back:", shortName);
+  console.log("Location key written back:", key);
 }
 
 /* ================= MAP ================= */
@@ -672,16 +748,57 @@ async function handleCurrentData(data) {
     `🌡️ ${temp !== null ? temp.toFixed(1) : "--"}°C | 💧 ${humi !== null ? humi.toFixed(0) : "--"}% | ☀️ UV ${uv !== null ? uv.toFixed(1) : "--"}`;
 
   if (lat && lon) {
-    let place = data.location_name || await getPlaceName(lat, lon);
-    document.getElementById("location-name").textContent = place;
-    updateDeviceMarker({ ...data, location_name: place });
+    const key = locationKey(lat, lon);
 
-    if (!data.location_name || data.location_name !== place) {
+    // Nếu tọa độ mới khác tọa độ đã đổi địa chỉ trước đó, phải đổi lại ngay.
+    const needUpdateLocation =
+      !data.location_name ||
+      !data.location_short ||
+      data.location_key !== key;
+
+    let place = data.location_name;
+
+    if (needUpdateLocation) {
+      const info = await getPlaceInfo(lat, lon);
+      place = info.full;
       writeLocationNameBack(lat, lon, data.location_name);
     }
+
+    // Web hiển thị địa chỉ đầy đủ.
+    document.getElementById("location-name").textContent = place;
+    updateDeviceMarker({ ...data, location_name: place });
   } else {
     document.getElementById("location-name").textContent = data.location_name || "Thiết bị chưa có GPS";
   }
+
+  // Cập nhật biểu đồ ngay từ /data, không cần bấm tải lại logs.
+  addCurrentDataToChart(data);
+}
+
+function addCurrentDataToChart(data) {
+  if (!data) return;
+
+  const selectedDate = document.getElementById("date-picker").value;
+  const itemDate = data.date || selectedDate;
+
+  // Chỉ đẩy lên biểu đồ nếu đúng ngày đang chọn.
+  if (selectedDate && itemDate && itemDate !== selectedDate) return;
+
+  // Ưu tiên key theo timestamp thật. Nếu không có thì dùng thời gian hiện tại.
+  const key = data.ts ? String(data.ts) :
+              data.ts_ms ? String(data.ts_ms) :
+              data.datetime ? String(data.datetime) :
+              data.time ? `${itemDate}_${data.time}` :
+              String(Date.now());
+
+  // Nếu /data chưa đổi timestamp thì không thêm điểm mới để tránh biểu đồ bị nhân bản.
+  if (key === lastDataRealtimeKey) {
+    pushLogToChart(key, data, true);
+    return;
+  }
+
+  lastDataRealtimeKey = key;
+  pushLogToChart(key, data, true);
 }
 
 /* ================= CHART ================= */
@@ -808,19 +925,39 @@ function renderChart() {
 }
 
 function resetChartBuffer() {
-  chartDataBuffer = { labels: [], temp: [], humi: [], uv: [] };
+  chartDataBuffer = { labels: [], temp: [], humi: [], uv: [], keys: [] };
   loadedLogKeys = new Set();
 }
 
 function pushLogToChart(key, item, rerender = true) {
-  if (!item || loadedLogKeys.has(key)) return;
+  if (!item) return;
+
+  const label = getTimeLabel(item);
+  const temp = normalizeNumber(item.temp, 0);
+  const humi = normalizeNumber(item.humi, 0);
+  const uv = normalizeNumber(item.uv, 0);
+
+  if (!chartDataBuffer.keys) chartDataBuffer.keys = [];
+
+  // Nếu key đã có thì cập nhật lại điểm đó, không bỏ qua.
+  if (loadedLogKeys.has(key)) {
+    const idx = chartDataBuffer.keys.indexOf(key);
+    if (idx >= 0) {
+      chartDataBuffer.labels[idx] = label;
+      chartDataBuffer.temp[idx] = temp;
+      chartDataBuffer.humi[idx] = humi;
+      chartDataBuffer.uv[idx] = uv;
+      if (rerender) renderChart();
+    }
+    return;
+  }
 
   loadedLogKeys.add(key);
-
-  chartDataBuffer.labels.push(getTimeLabel(item));
-  chartDataBuffer.temp.push(normalizeNumber(item.temp, 0));
-  chartDataBuffer.humi.push(normalizeNumber(item.humi, 0));
-  chartDataBuffer.uv.push(normalizeNumber(item.uv, 0));
+  chartDataBuffer.keys.push(key);
+  chartDataBuffer.labels.push(label);
+  chartDataBuffer.temp.push(temp);
+  chartDataBuffer.humi.push(humi);
+  chartDataBuffer.uv.push(uv);
 
   if (rerender) renderChart();
 }
@@ -871,21 +1008,20 @@ async function loadLogsFromFirebase() {
 }
 
 function listenRealtimeLogs() {
-  database
-    .ref(LOGS_PATH)
-    .limitToLast(1)
-    .on("child_added", (snapshot) => {
-      const item = snapshot.val();
-      const key = snapshot.key;
+  const handleRealtimeLog = (snapshot) => {
+    const item = snapshot.val();
+    const key = snapshot.key;
 
-      const selectedDate = document.getElementById("date-picker").value;
+    const selectedDate = document.getElementById("date-picker").value;
 
-      // Realtime cũng chỉ thêm vào biểu đồ nếu đúng ngày đang chọn.
-      // Nếu bản ghi không có field date thì bỏ qua, không lấy nhầm sang ngày khác.
-      if (!item || !selectedDate || item.date !== selectedDate) return;
+    // Realtime chỉ thêm/cập nhật biểu đồ nếu đúng ngày đang chọn.
+    if (!item || !selectedDate || item.date !== selectedDate) return;
 
-      pushLogToChart(key, item, true);
-    });
+    pushLogToChart(key, item, true);
+  };
+
+  database.ref(LOGS_PATH).limitToLast(1).on("child_added", handleRealtimeLog);
+  database.ref(LOGS_PATH).limitToLast(1).on("child_changed", handleRealtimeLog);
 }
 
 /* ================= FIREBASE ================= */
